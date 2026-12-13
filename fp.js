@@ -13,7 +13,7 @@ function peaks(S){const P=[],DT=6,DF=12,F=S.length;
   for(let k=FMIN;k<FMAX;k++){const v=col[k];if(v<mean+2)continue;let ok=true;
    for(let dt=-DT;dt<=DT;dt++){const m=MF[t+dt];if(m&&m[k]>v){ok=false;break}}
    if(ok)cand.push([v,k])}
-  cand.sort((a,b)=>b[0]-a[0]);for(const [v,k] of cand.slice(0,5))P.push([t,k,v])}
+  cand.sort((a,b)=>b[0]-a[0]);for(const [v,k] of cand.slice(0,3))P.push([t,k,v])}
  return P}
 function hashes(P){const H=[];const FAN=6,DTMIN=1,DTMAX=64,DFMAX=120;P.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
  for(let i=0;i<P.length;i++){let n=0;for(let j=i+1;j<P.length&&n<FAN;j++){const dt=P[j][0]-P[i][0];if(dt<DTMIN)continue;if(dt>DTMAX)break;const df=P[j][1]-P[i][1];if(Math.abs(df)>DFMAX)continue;
