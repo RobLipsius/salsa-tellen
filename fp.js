@@ -28,6 +28,9 @@ function match(idx,qh){const votes=new Map();
  const sc=bc+(votes.get(best-1)||0)+(votes.get(best+1)||0);
  return {song,offsetSec:off/HOPS,score:sc,ratio:second?bc/second:bc}}
 function resample(x,from){if(from===SR)return x;const r=from/SR,n=Math.floor(x.length/r),y=new Float32Array(n);for(let i=0;i<n;i++){const p=i*r,j=Math.floor(p),f=p-j;y[i]=(x[j]||0)*(1-f)+(x[j+1]||0)*f}return y}
-const api={SR,HOPS,fingerprint,buildIndex,match,resample};
+// stemmen voor één bepaalde plek (song, offset in s), ±1 frame
+function scoreAt(idx,qh,song,offSec){const o=Math.round(offSec*HOPS);let c=0;
+ for(const [h,tq] of qh){const a=idx.get(h);if(!a)continue;for(let i=0;i<a.length;i+=2){if(a[i]!==song)continue;const d=a[i+1]-tq-o;if(d>=-1&&d<=1)c++}}return c}
+const api={SR,HOPS,fingerprint,buildIndex,match,scoreAt,resample};
 if(typeof module!=='undefined')module.exports=api;else root.FP=api;
 })(this);

@@ -90,12 +90,14 @@ function recognize(){
   if(!ctx||ringFill<ctx.sampleRate*CLIP)return;
   const tEnd=ctx.currentTime;const n=Math.floor(ctx.sampleRate*CLIP);const x=new Float32Array(n);
   for(let i=0;i<n;i++)x[i]=ring[(ringPos-n+i+ring.length)%ring.length];
-  const q=FP.resample(x,ctx.sampleRate);const r=FP.match(IDX,FP.fingerprint(q));
+  const q=FP.resample(x,ctx.sampleRate);const qh=FP.fingerprint(q);const r=FP.match(IDX,qh);
   if(!r||r.score<8||r.ratio<1.8){if(!cur.ok)$('status').textContent='Luisteren… (nog niet herkend)';$('dbg').textContent=r?('score '+r.score):'';return}
   const pos=r.offsetSec+CLIP; // positie in het nummer op tEnd
   $('dbg').textContent='score '+r.score+' · '+pos.toFixed(1)+' s';
   const agree=cur.ok&&cur.song===r.song&&Math.abs(songPos(tEnd)-pos)<0.15;
   if(agree){cur.base=cur.base*0.7+(pos-(tEnd-cur.t0))*0.3;cur.last=tEnd;return}
+  // herhaald refrein: als de huidige plek bijna even goed past, blijf daar (voorkomt sprongen van een paar maten)
+  if(cur.ok&&cur.song===r.song){const here=FP.scoreAt(IDX,qh,cur.song,songPos(tEnd)-CLIP);if(here>=0.5*r.score){cur.last=tEnd;return}}
   // nieuw of sprong: twee keer dezelfde uitkomst nodig (behalve bij eerste keer met hoge score)
   if(pending&&pending.song===r.song&&Math.abs(pending.pos+(tEnd-pending.t)-pos)<0.2||(!cur.ok&&r.score>=20)){
     cur={song:r.song,base:pos,t0:tEnd,ok:true,last:tEnd};pending=null;
