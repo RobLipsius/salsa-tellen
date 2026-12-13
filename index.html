@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Salsa tellen</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Abril+Fatface&family=Yellowtail&family=Work+Sans:wght@400;600;800&display=swap">
+<style>
+:root{--ox:#3D0A16;--dk:#2A0610;--pk:#FF8FB1;--cr:#F6E7D2}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:var(--ox);color:var(--cr);font:16px/1.4 'Work Sans',sans-serif;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+header{display:flex;align-items:center;justify-content:space-between;padding:14px 20px 8px}
+.logo{font-family:Yellowtail,cursive;font-size:36px;color:var(--pk);line-height:1}
+.check{height:24px;background:repeating-conic-gradient(#8A2440 0 25%,var(--ox) 0 50%) 0 0/24px 24px}
+main{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:16px 20px}
+#song{font-family:'Abril Fatface',serif;font-size:26px;text-align:center;min-height:36px}
+#status{font-size:16px;color:var(--pk);text-align:center;min-height:22px}
+#big{font-family:'Abril Fatface',serif;font-size:min(48vw,260px);line-height:1;color:var(--cr)}
+#big.dim{color:#7A2A3A}
+.strip{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));width:100%;max-width:520px;border-top:2px solid var(--pk);border-bottom:2px solid var(--pk);padding:8px 0}
+.strip span{height:52px;display:flex;align-items:center;justify-content:center;font-family:'Abril Fatface',serif;font-size:24px}
+.strip span:nth-child(odd){background:var(--pk);color:var(--dk)}
+.strip span:nth-child(even){background:var(--dk);color:var(--cr)}
+.strip span.on{background:var(--cr);color:var(--dk);transform:scaleY(1.25)}
+.strip span.off{opacity:.7}
+.row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+button{font:800 16px 'Work Sans',sans-serif;min-height:48px;padding:0 18px;border:2px solid var(--cr);background:transparent;color:var(--cr);cursor:pointer}
+button.main{background:var(--cr);color:var(--dk);font:26px 'Abril Fatface',serif;min-height:64px;padding:0 40px;border-radius:32px;border:0}
+button:focus-visible{outline:3px solid var(--pk);outline-offset:2px}
+#list{width:100%;max-width:520px;font-size:15px}
+#list div{display:flex;justify-content:space-between;border-bottom:1px dotted rgba(246,231,210,.4);padding:6px 0}
+#dbg{font-size:13px;color:#C9A9A0;text-align:center;min-height:18px}
+@media (prefers-reduced-motion:reduce){.strip span.on{transform:none}}
+</style>
+</head>
+<body>
+<header><span class="logo">Salsa</span><span style="font-weight:600;font-size:14px">tellen op muziek</span></header>
+<div class="check" aria-hidden="true"></div>
+<main>
+  <div id="song">Nog geen nummer</div>
+  <div id="big" class="dim" aria-live="off">·</div>
+  <div class="strip" id="strip"><span>1</span><span>2</span><span>3</span><span class="off">4</span><span>5</span><span>6</span><span>7</span><span class="off">8</span></div>
+  <div id="status">Druk op Luister en zet je muziek aan.</div>
+  <button class="main" id="go">Luister</button>
+  <div class="row">
+    <button id="shift" title="Schuif de tel één tel op">Tel +1</button>
+    <button id="swap" title="Wissel 1 en 5">1 ↔ 5</button>
+    <button id="click">Tik: uit</button>
+  </div>
+  <div id="dbg"></div>
+  <div id="list"></div>
+</main>
+<div class="check" aria-hidden="true"></div>
+<script src="fp.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+let DB=null,IDX=null,ctx=null,ring=null,ringPos=0,ringFill=0,timer=null;
+// klok: songPos(t) = base + (t - t0)
+let cur={song:-1,base:0,t0:0,ok:false,last:0},pending=null,clickOn=false,lastBeat=-1;
+const CLIP=6; // seconden per herkenning
+const corr=JSON.parse(localStorage.getItem('telcorr')||'{}'); // per titel: verschuiving in tellen
+function save(){try{localStorage.setItem('telcorr',JSON.stringify(corr))}catch(e){}}
+
+async function loadDB(){
+  const r=await fetch('songs.json');DB=await r.json();
+  const songs=DB.songs.map(s=>{const h=[];for(let i=0;i<s.h.length;i+=2)h.push([s.h[i],s.h[i+1]]);return {hashes:h}});
+  IDX=FP.buildIndex(songs);
+  $('list').innerHTML='';for(const s of DB.songs){const d=document.createElement('div');const a=document.createElement('span');a.textContent=s.title;const b=document.createElement('span');b.textContent=Math.round(s.dur/60)+' min';d.append(a,b);$('list').append(d)}
+}
+async function start(){
+  if(ctx){stop();return}
+  if(!DB)await loadDB();
+  let stream;
+  try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}})}
+  catch(e){$('status').textContent='Geen toegang tot de microfoon. Sta die toe in je browser.';return}
+  ctx=new (window.AudioContext||window.webkitAudioContext)();
+  const src=ctx.createMediaStreamSource(stream);
+  ring=new Float32Array(Math.ceil(ctx.sampleRate*(CLIP+2)));ringPos=0;ringFill=0;
+  const sp=ctx.createScriptProcessor(4096,1,1);
+  sp.onaudioprocess=e=>{const x=e.inputBuffer.getChannelData(0);for(let i=0;i<x.length;i++){ring[ringPos]=x[i];ringPos=(ringPos+1)%ring.length}ringFill=Math.min(ring.length,ringFill+x.length)};
+  const mute=ctx.createGain();mute.gain.value=0;src.connect(sp);sp.connect(mute);mute.connect(ctx.destination);
+  ctx._stream=stream;
+  $('go').textContent='Stop';$('status').textContent='Luisteren…';
+  timer=setInterval(recognize,1500);requestAnimationFrame(tick);
+}
+function stop(){clearInterval(timer);ctx._stream.getTracks().forEach(t=>t.stop());ctx.close();ctx=null;cur.ok=false;$('go').textContent='Luister';$('status').textContent='Gestopt.';$('big').textContent='·';$('big').className='dim';mark(-1)}
+function recognize(){
+  if(!ctx||ringFill<ctx.sampleRate*CLIP)return;
+  const tEnd=ctx.currentTime;const n=Math.floor(ctx.sampleRate*CLIP);const x=new Float32Array(n);
+  for(let i=0;i<n;i++)x[i]=ring[(ringPos-n+i+ring.length)%ring.length];
+  const q=FP.resample(x,ctx.sampleRate);const r=FP.match(IDX,FP.fingerprint(q));
+  if(!r||r.score<8||r.ratio<1.8){if(!cur.ok)$('status').textContent='Luisteren… (nog niet herkend)';$('dbg').textContent=r?('score '+r.score):'';return}
+  const pos=r.offsetSec+CLIP; // positie in het nummer op tEnd
+  $('dbg').textContent='score '+r.score+' · '+pos.toFixed(1)+' s';
+  const agree=cur.ok&&cur.song===r.song&&Math.abs(songPos(tEnd)-pos)<0.15;
+  if(agree){cur.base=cur.base*0.7+(pos-(tEnd-cur.t0))*0.3;cur.last=tEnd;return}
+  // nieuw of sprong: twee keer dezelfde uitkomst nodig (behalve bij eerste keer met hoge score)
+  if(pending&&pending.song===r.song&&Math.abs(pending.pos+(tEnd-pending.t)-pos)<0.2||(!cur.ok&&r.score>=20)){
+    cur={song:r.song,base:pos,t0:tEnd,ok:true,last:tEnd};pending=null;
+    $('song').textContent=DB.songs[r.song].title;$('status').textContent='Herkend, tel loopt mee';
+  }else pending={song:r.song,pos,t:tEnd};
+}
+function songPos(t){return cur.base+(t-cur.t0)}
+function mark(c){[...$('strip').children].forEach((s,i)=>s.classList.toggle('on',i===c-1))}
+function tick(){
+  if(!ctx)return;requestAnimationFrame(tick);
+  if(!cur.ok)return;
+  const s=DB.songs[cur.song],p=songPos(ctx.currentTime);
+  if(p>s.dur+1){cur.ok=false;$('status').textContent='Nummer afgelopen. Luisteren…';return}
+  const b=s.beats;let i=0,lo=0,hi=b.length-1;while(lo<=hi){const m=(lo+hi)>>1;if(b[m]<=p){i=m;lo=m+1}else hi=m-1}
+  if(p<b[0]){$('big').textContent='·';mark(-1);return}
+  const sh=(corr[s.title]||0);const c=((((i-s.one-sh)%8)+8)%8)+1;
+  $('big').textContent=c;$('big').className=(c===4||c===8)?'dim':'';mark(c);
+  if(i!==lastBeat){lastBeat=i;if(clickOn)beep(c===1);}
+  const quiet=ctx.currentTime-cur.last>8;$('status').textContent=quiet?'Tel loopt door (muziek even niet gehoord)':'Herkend, tel loopt mee';
+}
+function beep(hi){const o=ctx.createOscillator(),g=ctx.createGain();o.frequency.value=hi?1760:1100;g.gain.setValueAtTime(.3,ctx.currentTime);g.gain.exponentialRampToValueAtTime(.001,ctx.currentTime+.05);o.connect(g);g.connect(ctx.destination);o.start();o.stop(ctx.currentTime+.06)}
+$('go').addEventListener('click',start);
+$('shift').addEventListener('click',()=>{if(!cur.ok)return;const t=DB.songs[cur.song].title;corr[t]=((corr[t]||0)+1)%8;save()});
+$('swap').addEventListener('click',()=>{if(!cur.ok)return;const t=DB.songs[cur.song].title;corr[t]=((corr[t]||0)+4)%8;save()});
+$('click').addEventListener('click',()=>{clickOn=!clickOn;$('click').textContent='Tik: '+(clickOn?'aan':'uit')});
+loadDB().catch(()=>{$('status').textContent='Kon de nummerlijst niet laden.'});
+}
+</script>
+</body>
+</html>
